@@ -205,6 +205,50 @@ def test_create_pr_stages_only_fixed_files(repo_with_remote: Path):
     assert committed == ["app.py"]
 
 
+def test_create_pr_restores_a_detached_head(repo_with_remote: Path):
+    """Detached HEAD must be restored to the same commit, not to the fix tip."""
+    from sma.pr.creator import create_pr
+
+    diff = _diff_for(repo_with_remote)
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo_with_remote,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    _run(["git", "checkout", "--detach", head_sha], repo_with_remote)
+
+    match = UsageMatch(
+        breaking_change_id="stripe-charge-to-paymentintent",
+        file_path="app.py",
+        line_start=1,
+        line_end=1,
+        snippet="value = 1",
+    )
+    fix = FixResult(match=match, status="fixed", diff=diff)
+
+    create_pr(
+        repo_path=repo_with_remote,
+        repo_full_name="example/repo",
+        github_token="fake-token",
+        branch_name="sma/fix-stripe",
+        fixes=[fix],
+        github_client=_StubGithub(),
+    )
+
+    assert _current_branch(repo_with_remote) == ""  # still detached
+    now = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo_with_remote,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert now == head_sha
+    assert (repo_with_remote / "app.py").read_text() == "value = 1\n"
+
+
 class _FailingGithub:
     """get_repo succeeds, create_pull blows up the way the real API might."""
 

@@ -39,6 +39,7 @@ def _is_working_tree_dirty(repo_path: Path) -> bool:
 
 
 def _current_branch(repo_path: Path) -> str:
+    """The ref to return to afterwards: a branch name, or a SHA if detached."""
     result = subprocess.run(
         ["git", "rev-parse", "--abbrev-ref", "HEAD"],
         cwd=repo_path,
@@ -46,7 +47,17 @@ def _current_branch(repo_path: Path) -> str:
         capture_output=True,
         text=True,
     )
-    return result.stdout.strip()
+    name = result.stdout.strip()
+    if name != "HEAD":
+        return name
+    detached = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return detached.stdout.strip()
 
 
 def _restore_branch(repo_path: Path, branch: str) -> None:
