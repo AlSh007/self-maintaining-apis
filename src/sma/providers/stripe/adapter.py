@@ -19,8 +19,8 @@ class StripeAdapter(ProviderAdapter):
     def load_changes(self) -> list[BreakingChange]:
         changes: list[BreakingChange] = []
         for path in sorted(self._changes_dir.glob("*.yaml")):
-            data = yaml.safe_load(path.read_text())
             try:
+                data = yaml.safe_load(path.read_text())
                 changes.append(BreakingChange(**data))
             except Exception as exc:
                 raise ValueError(

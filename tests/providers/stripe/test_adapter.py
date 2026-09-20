@@ -30,3 +30,13 @@ def test_raises_on_malformed_yaml(tmp_path: Path):
     adapter = StripeAdapter(changes_dir=changes_dir)
     with pytest.raises(ValueError, match="bad.yaml"):
         adapter.load_changes()
+
+
+def test_raises_on_yaml_syntax_error(tmp_path: Path):
+    changes_dir = tmp_path / "changes"
+    changes_dir.mkdir()
+    (changes_dir / "syntax_error.yaml").write_text("key: [unclosed\n")
+
+    adapter = StripeAdapter(changes_dir=changes_dir)
+    with pytest.raises(ValueError, match="syntax_error.yaml"):
+        adapter.load_changes()
