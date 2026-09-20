@@ -67,7 +67,14 @@ def generate_fix(
     llm_client: LLMClient,
 ) -> FixResult:
     prompt = _build_prompt(match, change)
-    diff = llm_client.complete(prompt)
+    try:
+        diff = llm_client.complete(prompt)
+    except Exception as exc:  # noqa: BLE001 - degrade instead of aborting the batch
+        return FixResult(
+            match=match,
+            status="needs_manual_review",
+            reason=f"LLM request failed: {exc}",
+        )
     ok, stderr = _apply_check(repo_path, diff)
     if ok:
         return FixResult(match=match, status="fixed", diff=diff)

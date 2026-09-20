@@ -75,6 +75,11 @@ class _StubLLMClient:
         return self._response
 
 
+class _FailingLLMClient:
+    def complete(self, prompt: str) -> str:
+        raise RuntimeError("simulated API failure")
+
+
 def _match_and_change() -> tuple[UsageMatch, BreakingChange]:
     change = BreakingChange(
         id="stripe-charge-to-paymentintent",
@@ -117,3 +122,14 @@ def test_generate_fix_rejects_invalid_diff(git_repo: Path):
     result = generate_fix(git_repo, match, change, _StubLLMClient("not a real diff"))
     assert result.status == "needs_manual_review"
     assert result.reason
+
+
+def test_generate_fix_degrades_when_llm_call_raises(git_repo: Path):
+    """An LLM/API error must not abort the whole --open-pr batch."""
+    match, change = _match_and_change()
+    result = generate_fix(git_repo, match, change, _FailingLLMClient())
+    assert result.status == "needs_manual_review"
+    assert result.diff is None
+    assert result.reason is not None
+    assert "LLM request failed" in result.reason
+    assert "simulated API failure" in result.reason
