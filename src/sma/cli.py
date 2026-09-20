@@ -7,7 +7,7 @@ import click
 
 from sma.fixer.generator import generate_fix
 from sma.fixer.llm_client import AnthropicClient
-from sma.pr.creator import create_pr
+from sma.pr.creator import PRCreationError, create_pr
 from sma.providers.stripe.adapter import StripeAdapter
 from sma.scanner.finder import find_usages
 
@@ -62,7 +62,10 @@ def scan(
             generate_fix(repo_path, m, changes_by_id[m.breaking_change_id], llm_client)
             for m in matches
         ]
-        url = create_pr(repo_path, repo_full_name, token, branch_name, results)
+        try:
+            url = create_pr(repo_path, repo_full_name, token, branch_name, results)
+        except PRCreationError as exc:
+            raise click.ClickException(str(exc)) from exc
         click.echo(f"Opened PR: {url}")
         return
 

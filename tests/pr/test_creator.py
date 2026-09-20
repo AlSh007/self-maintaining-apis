@@ -56,6 +56,26 @@ class _StubGithub:
         return self.repo
 
 
+def _current_branch(work: Path) -> str:
+    return subprocess.run(
+        ["git", "branch", "--show-current"],
+        cwd=work,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _show_file(work: Path, ref: str, path: str) -> str:
+    return subprocess.run(
+        ["git", "show", f"{ref}:{path}"],
+        cwd=work,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
 def _diff_for(work: Path) -> str:
     (work / "app.py").write_text("value = 2\n")
     diff = subprocess.run(
@@ -97,7 +117,18 @@ def test_create_pr_pushes_branch_and_opens_pr(repo_with_remote: Path):
     assert url == "https://github.com/example/repo/pull/1"
     assert stub_github.requested_repo == "example/repo"
     assert stub_github.repo.head == "sma/fix-stripe"
-    assert (repo_with_remote / "app.py").read_text() == "value = 2\n"
+
+    # The repo is left on the branch we found it on, not the fix branch.
+    assert _current_branch(repo_with_remote) == "main"
+    # ...and the fix lives on the pushed branch, not in the user's checkout.
+    assert (repo_with_remote / "app.py").read_text() == "value = 1\n"
+    assert (
+        _show_file(repo_with_remote, "sma/fix-stripe", "app.py") == "value = 2\n"
+    )
+    assert (
+        _show_file(repo_with_remote, "origin/sma/fix-stripe", "app.py")
+        == "value = 2\n"
+    )
 
 
 def test_create_pr_refuses_to_run_on_dirty_working_tree(repo_with_remote: Path):
@@ -172,6 +203,85 @@ def test_create_pr_stages_only_fixed_files(repo_with_remote: Path):
         text=True,
     ).stdout.split()
     assert committed == ["app.py"]
+
+
+class _FailingGithub:
+    """get_repo succeeds, create_pull blows up the way the real API might."""
+
+    class _Repo:
+        default_branch = "main"
+
+        def create_pull(self, title, body, head, base):
+            raise RuntimeError("simulated GitHub API failure")
+
+    def get_repo(self, full_name):
+        return self._Repo()
+
+
+def test_create_pr_wraps_github_failure_after_push(repo_with_remote: Path):
+    from sma.pr.creator import PRCreationError, create_pr
+
+    diff = _diff_for(repo_with_remote)
+    match = UsageMatch(
+        breaking_change_id="stripe-charge-to-paymentintent",
+        file_path="app.py",
+        line_start=1,
+        line_end=1,
+        snippet="value = 1",
+    )
+    fix = FixResult(match=match, status="fixed", diff=diff)
+
+    with pytest.raises(PRCreationError) as excinfo:
+        create_pr(
+            repo_path=repo_with_remote,
+            repo_full_name="example/repo",
+            github_token="fake-token",
+            branch_name="sma/fix-stripe",
+            fixes=[fix],
+            github_client=_FailingGithub(),
+        )
+
+    message = str(excinfo.value)
+    assert "simulated GitHub API failure" in message
+    assert "sma/fix-stripe" in message
+    # The push already happened, so the branch really is on the remote...
+    assert (
+        _show_file(repo_with_remote, "origin/sma/fix-stripe", "app.py")
+        == "value = 2\n"
+    )
+    # ...and the local repo is still back on its original branch.
+    assert _current_branch(repo_with_remote) == "main"
+
+
+def test_create_pr_wraps_git_failure_and_restores_branch(repo_with_remote: Path):
+    """A failing git step surfaces as PRCreationError, not a raw traceback."""
+    from sma.pr.creator import PRCreationError, create_pr
+
+    diff = _diff_for(repo_with_remote)
+    # No remote to push to -> `git push` fails.
+    _run(["git", "remote", "remove", "origin"], repo_with_remote)
+
+    match = UsageMatch(
+        breaking_change_id="stripe-charge-to-paymentintent",
+        file_path="app.py",
+        line_start=1,
+        line_end=1,
+        snippet="value = 1",
+    )
+    fix = FixResult(match=match, status="fixed", diff=diff)
+
+    with pytest.raises(PRCreationError) as excinfo:
+        create_pr(
+            repo_path=repo_with_remote,
+            repo_full_name="example/repo",
+            github_token="fake-token",
+            branch_name="sma/fix-stripe",
+            fixes=[fix],
+            github_client=_StubGithub(),
+        )
+
+    assert "Git operation failed" in str(excinfo.value)
+    assert _current_branch(repo_with_remote) == "main"
 
 
 def test_create_pr_raises_when_no_fixes(repo_with_remote: Path):

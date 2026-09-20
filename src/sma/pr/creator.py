@@ -38,6 +38,25 @@ def _is_working_tree_dirty(repo_path: Path) -> bool:
     return bool(result.stdout.strip())
 
 
+def _current_branch(repo_path: Path) -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=repo_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _restore_branch(repo_path: Path, branch: str) -> None:
+    """Best-effort return to `branch`; never mask the error that got us here."""
+    try:
+        _run(["git", "checkout", branch], repo_path)
+    except subprocess.CalledProcessError:
+        pass
+
+
 def _touched_paths(fixed: list[FixResult]) -> list[str]:
     seen: dict[str, None] = {}
     for fix in fixed:
@@ -83,26 +102,52 @@ def create_pr(
     if not fixed:
         raise PRCreationError("No fixes to apply; nothing to open a PR for.")
 
-    if _is_working_tree_dirty(repo_path):
+    try:
+        dirty = _is_working_tree_dirty(repo_path)
+    except subprocess.CalledProcessError as exc:
+        raise PRCreationError(f"Git operation failed: {exc.stderr}") from exc
+    if dirty:
         raise PRCreationError(
             "Working tree is not clean; commit or stash your changes before "
             "running --open-pr"
         )
 
-    _run(["git", "checkout", "-b", branch_name], repo_path)
-    for fix in fixed:
-        assert fix.diff is not None
-        _apply(repo_path, fix.diff)
-    _run(["git", "add", "--", *_touched_paths(fixed)], repo_path)
-    _run(["git", "commit", "-m", _commit_message(fixed)], repo_path)
-    _run(["git", "push", "-u", "origin", branch_name], repo_path)
+    try:
+        original_branch = _current_branch(repo_path)
+    except subprocess.CalledProcessError as exc:
+        raise PRCreationError(f"Git operation failed: {exc.stderr}") from exc
 
-    client = github_client or Github(github_token)
-    repo = client.get_repo(repo_full_name)
-    pr = repo.create_pull(
-        title=_pr_title(fixed),
-        body=_pr_body(fixed, fixes),
-        head=branch_name,
-        base=repo.default_branch,
-    )
-    return pr.html_url
+    try:
+        _run(["git", "checkout", "-b", branch_name], repo_path)
+        for fix in fixed:
+            assert fix.diff is not None
+            _apply(repo_path, fix.diff)
+        _run(["git", "add", "--", *_touched_paths(fixed)], repo_path)
+        _run(["git", "commit", "-m", _commit_message(fixed)], repo_path)
+        _run(["git", "push", "-u", "origin", branch_name], repo_path)
+    except subprocess.CalledProcessError as exc:
+        _restore_branch(repo_path, original_branch)
+        raise PRCreationError(f"Git operation failed: {exc.stderr}") from exc
+
+    # The branch is pushed; leave the user's repo on the branch we found it on
+    # before talking to GitHub.
+    try:
+        _run(["git", "checkout", original_branch], repo_path)
+    except subprocess.CalledProcessError as exc:
+        raise PRCreationError(f"Git operation failed: {exc.stderr}") from exc
+
+    try:
+        client = github_client or Github(github_token)
+        repo = client.get_repo(repo_full_name)
+        pr = repo.create_pull(
+            title=_pr_title(fixed),
+            body=_pr_body(fixed, fixes),
+            head=branch_name,
+            base=repo.default_branch,
+        )
+        return pr.html_url
+    except Exception as exc:  # noqa: BLE001 - surface as a clean CLI error
+        raise PRCreationError(
+            f"Branch '{branch_name}' was pushed, but opening the GitHub pull "
+            f"request failed: {exc}"
+        ) from exc
