@@ -21,6 +21,13 @@ def create_customer_with_card(email, token):
     return customer
 
 
+def create_customer_without_card(email):
+    # Post-migration shape from the change's own migration_example: no
+    # `source=` kwarg, so this must NOT be flagged.
+    customer = stripe.Customer.create(email=email)
+    return customer
+
+
 def list_customer_cards(customer_id):
     sources = stripe.Customer.list_sources(customer_id, object="card")
     return sources

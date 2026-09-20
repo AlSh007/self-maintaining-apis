@@ -40,6 +40,28 @@ class _CallVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def _kwarg_hints(change: BreakingChange) -> list[str]:
+    """Detection hints written as keyword-argument names, e.g. ``source=``.
+
+    Hints that do not end in ``=`` (e.g. ``Charge.create``, ``list_sources``)
+    are symbol fragments that add no filtering power beyond ``affected_symbols``,
+    so they are ignored here.
+    """
+    return [
+        hint.strip().rstrip("=")
+        for hint in change.detection_hints
+        if hint.strip().endswith("=") and hint.strip().rstrip("=")
+    ]
+
+
+def _hints_satisfied(change: BreakingChange, node: ast.Call) -> bool:
+    hints = _kwarg_hints(change)
+    if not hints:
+        return True
+    passed = {kw.arg for kw in node.keywords if kw.arg is not None}
+    return any(hint in passed for hint in hints)
+
+
 def find_usages(repo_path: Path, changes: list[BreakingChange]) -> list[UsageMatch]:
     symbol_to_change: dict[str, BreakingChange] = {}
     for change in changes:
@@ -60,6 +82,8 @@ def find_usages(repo_path: Path, changes: list[BreakingChange]) -> list[UsageMat
         lines = source.splitlines()
         for name, node in visitor.matches:
             change = symbol_to_change[name]
+            if not _hints_satisfied(change, node):
+                continue
             end_line = getattr(node, "end_lineno", node.lineno)
             snippet = "\n".join(lines[node.lineno - 1 : end_line])
             matches.append(
