@@ -27,6 +27,24 @@ def _apply(repo_path: Path, diff: str) -> None:
     )
 
 
+def _is_working_tree_dirty(repo_path: Path) -> bool:
+    result = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=repo_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return bool(result.stdout.strip())
+
+
+def _touched_paths(fixed: list[FixResult]) -> list[str]:
+    seen: dict[str, None] = {}
+    for fix in fixed:
+        seen.setdefault(fix.match.file_path, None)
+    return list(seen)
+
+
 def _commit_message(fixed: list[FixResult]) -> str:
     ids = sorted({f.match.breaking_change_id for f in fixed})
     return "fix: migrate off deprecated Stripe APIs (" + ", ".join(ids) + ")"
@@ -65,11 +83,17 @@ def create_pr(
     if not fixed:
         raise PRCreationError("No fixes to apply; nothing to open a PR for.")
 
+    if _is_working_tree_dirty(repo_path):
+        raise PRCreationError(
+            "Working tree is not clean; commit or stash your changes before "
+            "running --open-pr"
+        )
+
     _run(["git", "checkout", "-b", branch_name], repo_path)
     for fix in fixed:
         assert fix.diff is not None
         _apply(repo_path, fix.diff)
-    _run(["git", "add", "-A"], repo_path)
+    _run(["git", "add", "--", *_touched_paths(fixed)], repo_path)
     _run(["git", "commit", "-m", _commit_message(fixed)], repo_path)
     _run(["git", "push", "-u", "origin", branch_name], repo_path)
 

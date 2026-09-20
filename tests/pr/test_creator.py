@@ -72,6 +72,8 @@ def _diff_for(work: Path) -> str:
 def test_create_pr_pushes_branch_and_opens_pr(repo_with_remote: Path):
     from sma.pr.creator import create_pr
 
+    # _diff_for restores app.py via `git checkout --`, so the working tree is
+    # clean here — create_pr requires that (see the dirty-tree test below).
     diff = _diff_for(repo_with_remote)
     match = UsageMatch(
         breaking_change_id="stripe-charge-to-paymentintent",
@@ -96,6 +98,80 @@ def test_create_pr_pushes_branch_and_opens_pr(repo_with_remote: Path):
     assert stub_github.requested_repo == "example/repo"
     assert stub_github.repo.head == "sma/fix-stripe"
     assert (repo_with_remote / "app.py").read_text() == "value = 2\n"
+
+
+def test_create_pr_refuses_to_run_on_dirty_working_tree(repo_with_remote: Path):
+    """An unrelated untracked file must never be swept into the PR."""
+    from sma.pr.creator import PRCreationError, create_pr
+
+    diff = _diff_for(repo_with_remote)
+    (repo_with_remote / "scratch_notes.txt").write_text("private unrelated work\n")
+
+    match = UsageMatch(
+        breaking_change_id="stripe-charge-to-paymentintent",
+        file_path="app.py",
+        line_start=1,
+        line_end=1,
+        snippet="value = 1",
+    )
+    fix = FixResult(match=match, status="fixed", diff=diff)
+
+    with pytest.raises(PRCreationError) as excinfo:
+        create_pr(
+            repo_path=repo_with_remote,
+            repo_full_name="example/repo",
+            github_token="fake-token",
+            branch_name="sma/fix-stripe",
+            fixes=[fix],
+            github_client=_StubGithub(),
+        )
+
+    assert "clean" in str(excinfo.value).lower()
+
+    branches = subprocess.run(
+        ["git", "branch"],
+        cwd=repo_with_remote,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "sma/fix-stripe" not in branches
+    assert branches.split() == ["*", "main"]
+    # The unrelated file is still untracked and uncommitted.
+    assert (repo_with_remote / "scratch_notes.txt").exists()
+
+
+def test_create_pr_stages_only_fixed_files(repo_with_remote: Path):
+    """Files the fixes did not touch must not be committed, even if present."""
+    from sma.pr.creator import create_pr
+
+    diff = _diff_for(repo_with_remote)
+    match = UsageMatch(
+        breaking_change_id="stripe-charge-to-paymentintent",
+        file_path="app.py",
+        line_start=1,
+        line_end=1,
+        snippet="value = 1",
+    )
+    fix = FixResult(match=match, status="fixed", diff=diff)
+
+    create_pr(
+        repo_path=repo_with_remote,
+        repo_full_name="example/repo",
+        github_token="fake-token",
+        branch_name="sma/fix-stripe",
+        fixes=[fix],
+        github_client=_StubGithub(),
+    )
+
+    committed = subprocess.run(
+        ["git", "show", "--name-only", "--pretty=format:", "sma/fix-stripe"],
+        cwd=repo_with_remote,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert committed == ["app.py"]
 
 
 def test_create_pr_raises_when_no_fixes(repo_with_remote: Path):
