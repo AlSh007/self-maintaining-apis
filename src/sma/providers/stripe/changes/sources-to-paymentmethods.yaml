@@ -1,0 +1,35 @@
+id: stripe-sources-to-paymentmethods
+provider: stripe
+title: "Attaching a card via `source` is deprecated; use PaymentMethods"
+description: >
+  Passing a `source` (token or card id) directly to stripe.Customer.create
+  or stripe.Customer.modify to attach a card is part of the legacy Sources
+  API. Cards should instead be attached as PaymentMethods.
+severity: deprecation
+effective_date: 2019-09-01
+change_type: renamed
+affected_symbols:
+  - stripe.Customer.create
+  - stripe.Customer.modify
+migration_guidance: >
+  Instead of passing source=token to Customer.create/modify, create the
+  customer first, then attach a PaymentMethod with
+  stripe.PaymentMethod.attach(payment_method_id, customer=customer.id),
+  and set it as the default with stripe.Customer.modify(customer.id,
+  invoice_settings={"default_payment_method": payment_method_id}).
+migration_example: |
+  # Before
+  customer = stripe.Customer.create(
+      email=email,
+      source=token,
+  )
+
+  # After
+  customer = stripe.Customer.create(email=email)
+  stripe.PaymentMethod.attach(payment_method_id, customer=customer.id)
+  stripe.Customer.modify(
+      customer.id,
+      invoice_settings={"default_payment_method": payment_method_id},
+  )
+detection_hints:
+  - "source="

@@ -1,0 +1,37 @@
+id: stripe-charge-to-paymentintent
+provider: stripe
+title: "Charges API is legacy; migrate to PaymentIntents"
+description: >
+  stripe.Charge.create() is Stripe's legacy charge-creation API. New
+  integrations should use the PaymentIntents API, which supports SCA/3DS
+  and is required for many payment methods. Charge remains callable but
+  is deprecated for new integrations.
+severity: deprecation
+effective_date: 2019-03-01
+change_type: renamed
+affected_symbols:
+  - stripe.Charge.create
+migration_guidance: >
+  Replace stripe.Charge.create(amount=..., currency=..., source=...) with
+  stripe.PaymentIntent.create(amount=..., currency=..., payment_method=...,
+  confirm=True). The `source` parameter (a token or card id) should be
+  replaced with a PaymentMethod id.
+migration_example: |
+  # Before
+  charge = stripe.Charge.create(
+      amount=2000,
+      currency="usd",
+      source=token,
+      description="Order #1234",
+  )
+
+  # After
+  intent = stripe.PaymentIntent.create(
+      amount=2000,
+      currency="usd",
+      payment_method=payment_method_id,
+      confirm=True,
+      description="Order #1234",
+  )
+detection_hints:
+  - Charge.create

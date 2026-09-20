@@ -1,0 +1,23 @@
+id: stripe-list-sources-to-list-paymentmethods
+provider: stripe
+title: "Customer.list_sources is deprecated; use PaymentMethod.list"
+description: >
+  stripe.Customer.list_sources() lists legacy Sources attached to a
+  customer. It only sees legacy sources, not PaymentMethods, and is
+  deprecated in favor of stripe.PaymentMethod.list().
+severity: deprecation
+effective_date: 2019-09-01
+change_type: renamed
+affected_symbols:
+  - stripe.Customer.list_sources
+migration_guidance: >
+  Replace stripe.Customer.list_sources(customer_id, object="card") with
+  stripe.PaymentMethod.list(customer=customer_id, type="card").
+migration_example: |
+  # Before
+  sources = stripe.Customer.list_sources(customer.id, object="card")
+
+  # After
+  payment_methods = stripe.PaymentMethod.list(customer=customer.id, type="card")
+detection_hints:
+  - list_sources
